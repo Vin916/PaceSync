@@ -80,7 +80,7 @@ struct PaceInputView: View {
                 .font(.headline)
                 .foregroundColor(.white)
             
-            HStack(spacing: 8) {
+            HStack(spacing: 4) {
                 // Minutes picker
                 VStack(spacing: 4) {
                     Text("min")
@@ -90,20 +90,22 @@ struct PaceInputView: View {
                     Picker("Minutes", selection: $paceMinutes) {
                         ForEach(5...15, id: \.self) { minute in
                             Text("\(minute)")
+                                .foregroundColor(.white)
                                 .tag(minute)
                         }
                     }
                     .pickerStyle(.wheel)
-                    .frame(width: 80, height: 120)
+                    .frame(width: 70, height: 120)
                     .clipped()
+                    .compositingGroup()
                 }
                 
                 Text(":")
-                    .font(.system(size: 40, weight: .bold))
+                    .font(.system(size: 36, weight: .bold))
                     .foregroundColor(.white)
-                    .padding(.top, 20)
+                    .padding(.top, 16)
                 
-                // Seconds picker
+                // Seconds picker (increments of 5)
                 VStack(spacing: 4) {
                     Text("sec")
                         .font(.caption)
@@ -112,24 +114,31 @@ struct PaceInputView: View {
                     Picker("Seconds", selection: $paceSeconds) {
                         ForEach(Array(stride(from: 0, to: 60, by: 5)), id: \.self) { second in
                             Text(String(format: "%02d", second))
+                                .foregroundColor(.white)
                                 .tag(second)
                         }
                     }
                     .pickerStyle(.wheel)
-                    .frame(width: 80, height: 120)
+                    .frame(width: 70, height: 120)
                     .clipped()
+                    .compositingGroup()
                 }
                 
                 Text("/mi")
-                    .font(.title2)
+                    .font(.title3)
                     .foregroundColor(.gray)
-                    .padding(.top, 20)
+                    .padding(.top, 16)
             }
-            .padding(20)
+            .padding(16)
             .background(
                 RoundedRectangle(cornerRadius: 16)
-                    .fill(Color(white: 0.1))
+                    .fill(Color(white: 0.12))
             )
+            
+            // Current pace display
+            Text("Current: \(pace.formatted) per mile")
+                .font(.subheadline)
+                .foregroundColor(.green)
         }
     }
     
@@ -141,17 +150,16 @@ struct PaceInputView: View {
             
             VStack(spacing: 12) {
                 // BPM display
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(bpmRange.formatted)
-                        .font(.system(size: 48, weight: .bold, design: .rounded))
-                        .foregroundStyle(
-                            LinearGradient(
-                                colors: [runType.color, runType.color.opacity(0.7)],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
+                Text(bpmRange.formatted)
+                    .font(.system(size: 52, weight: .bold, design: .rounded))
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: [runType.color, runType.color.opacity(0.7)],
+                            startPoint: .leading,
+                            endPoint: .trailing
                         )
-                }
+                    )
+                    .animation(.easeInOut(duration: 0.2), value: bpmRange)
                 
                 // Pace display
                 Text("for \(pace.formattedWithUnit) pace")
