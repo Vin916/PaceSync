@@ -7,18 +7,18 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		A1000001 /* PaceSyncApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000001; };
-		A1000002 /* Track.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000002; };
-		A1000003 /* RunType.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000003; };
-		A1000004 /* AuthManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000004; };
-		A1000005 /* APIService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000005; };
-		A1000006 /* KeychainHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000006; };
-		A1000007 /* BPMCalculator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000007; };
-		A1000008 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000008; };
-		A1000009 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000009; };
-		A1000010 /* PaceInputView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000010; };
-		A1000011 /* SongPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000011; };
-		A1000012 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A2000012; };
+		A1000001 /* PaceSyncApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000001 /* PaceSyncApp.swift */; };
+		A1000002 /* Track.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000002 /* Track.swift */; };
+		A1000003 /* RunType.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000003 /* RunType.swift */; };
+		A1000004 /* AuthManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000004 /* AuthManager.swift */; };
+		A1000005 /* APIService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000005 /* APIService.swift */; };
+		A1000006 /* KeychainHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000006 /* KeychainHelper.swift */; };
+		A1000007 /* BPMCalculator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000007 /* BPMCalculator.swift */; };
+		A1000008 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000008 /* OnboardingView.swift */; };
+		A1000009 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000009 /* HomeView.swift */; };
+		A1000010 /* PaceInputView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000010 /* PaceInputView.swift */; };
+		A1000011 /* SongPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000011 /* SongPickerView.swift */; };
+		A1000012 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A2000012 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -342,6 +342,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = PaceSync/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = PaceSync;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.healthcare-fitness";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -375,6 +376,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = PaceSync/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = PaceSync;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.healthcare-fitness";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
