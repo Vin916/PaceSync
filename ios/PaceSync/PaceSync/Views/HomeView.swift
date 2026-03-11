@@ -2,6 +2,31 @@ import SwiftUI
 
 struct HomeView: View {
     @EnvironmentObject var authManager: AuthManager
+    @EnvironmentObject var playlistStore: PlaylistStore
+    @State private var selectedTab: Int = 0
+    
+    var body: some View {
+        TabView(selection: $selectedTab) {
+            RunSelectorTab()
+                .tabItem {
+                    Image(systemName: "figure.run")
+                    Text("Select Type of Run")
+                }
+                .tag(0)
+            
+            SavedPlaylistsView()
+                .tabItem {
+                    Image(systemName: "music.note.list")
+                    Text("My Playlists")
+                }
+                .tag(1)
+        }
+        .tint(.green)
+    }
+}
+
+struct RunSelectorTab: View {
+    @EnvironmentObject var authManager: AuthManager
     @State private var selectedRunType: RunType?
     @State private var showingPaceInput = false
     @State private var showingProfile = false
@@ -9,24 +34,20 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                // Background
                 Color.black.ignoresSafeArea()
                 
                 VStack(spacing: 0) {
-                    // Header
                     header
                         .padding(.horizontal, 20)
                         .padding(.top, 10)
                     
                     Spacer()
                     
-                    // Main content
                     VStack(spacing: 32) {
                         Text("What kind of run today?")
                             .font(.system(size: 28, weight: .bold, design: .rounded))
                             .foregroundColor(.white)
                         
-                        // Run type cards
                         VStack(spacing: 16) {
                             ForEach(RunType.allCases) { runType in
                                 RunTypeCard(runType: runType) {
@@ -87,11 +108,9 @@ struct RunTypeCard: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 16) {
-                // Emoji
                 Text(runType.emoji)
                     .font(.system(size: 36))
                 
-                // Text content
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Text(runType.rawValue)
@@ -155,12 +174,10 @@ struct ProfileSheet: View {
                 Color.black.ignoresSafeArea()
                 
                 VStack(spacing: 30) {
-                    // Profile icon
                     Image(systemName: "person.circle.fill")
                         .font(.system(size: 80))
                         .foregroundColor(.green)
                     
-                    // User info
                     VStack(spacing: 8) {
                         if let user = authManager.currentUser {
                             Text(user.displayName ?? "Runner")
@@ -175,7 +192,6 @@ struct ProfileSheet: View {
                     
                     Spacer()
                     
-                    // Logout button
                     Button(action: {
                         authManager.logout()
                         dismiss()
@@ -211,4 +227,5 @@ struct ProfileSheet: View {
 #Preview {
     HomeView()
         .environmentObject(AuthManager())
+        .environmentObject(PlaylistStore())
 }

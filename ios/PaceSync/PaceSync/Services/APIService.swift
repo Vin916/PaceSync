@@ -43,6 +43,37 @@ actor APIService {
         }
     }
     
+    // MARK: - Fetch User Library Tracks Filtered by BPM
+    
+    func fetchMyTracksWithBPM(minBpm: Int, maxBpm: Int) async throws -> BPMFilterResponse {
+        guard let accessToken = KeychainHelper.getAccessToken() else {
+            throw APIError.notAuthenticated
+        }
+        
+        guard let url = URL(string: "\(baseURL)/spotify/my-tracks-with-bpm?minBpm=\(minBpm)&maxBpm=\(maxBpm)") else {
+            throw APIError.invalidURL
+        }
+        
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 120 // This can take a while for large libraries
+        
+        let (data, response) = try await URLSession.shared.data(for: request)
+        
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw APIError.invalidResponse
+        }
+        
+        switch httpResponse.statusCode {
+        case 200:
+            return try JSONDecoder().decode(BPMFilterResponse.self, from: data)
+        case 401:
+            throw APIError.tokenExpired
+        default:
+            throw APIError.serverError(statusCode: httpResponse.statusCode)
+        }
+    }
+    
     // MARK: - Create Playlist
     
     func createPlaylist(name: String, trackUris: [String], description: String? = nil) async throws -> PlaylistInfo {
@@ -81,36 +112,6 @@ actor APIService {
         case 200, 201:
             let playlistResponse = try JSONDecoder().decode(PlaylistResponse.self, from: data)
             return playlistResponse.playlist
-        case 401:
-            throw APIError.tokenExpired
-        default:
-            throw APIError.serverError(statusCode: httpResponse.statusCode)
-        }
-    }
-    
-    // MARK: - Get User Info
-    
-    func getCurrentUser() async throws -> UserResponse {
-        guard let accessToken = KeychainHelper.getAccessToken() else {
-            throw APIError.notAuthenticated
-        }
-        
-        guard let url = URL(string: "\(baseURL)/me") else {
-            throw APIError.invalidURL
-        }
-        
-        var request = URLRequest(url: url)
-        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
-        
-        let (data, response) = try await URLSession.shared.data(for: request)
-        
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw APIError.invalidResponse
-        }
-        
-        switch httpResponse.statusCode {
-        case 200:
-            return try JSONDecoder().decode(UserResponse.self, from: data)
         case 401:
             throw APIError.tokenExpired
         default:

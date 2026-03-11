@@ -15,7 +15,10 @@ const SPOTIFY_API_URL = 'https://api.spotify.com/v1';
 const SCOPES = [
     'playlist-modify-private',
     'playlist-modify-public',
-    'user-read-private'
+    'user-read-private',
+    'user-library-read',
+    'playlist-read-private',
+    'playlist-read-collaborative'
 ].join(' ');
 
 /**

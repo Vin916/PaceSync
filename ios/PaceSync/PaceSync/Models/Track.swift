@@ -11,6 +11,7 @@ struct Track: Identifiable, Codable, Equatable, Hashable {
     let durationMs: Int
     let previewUrl: String?
     let explicit: Bool?
+    var bpm: Int?
     
     var formattedDuration: String {
         let totalSeconds = durationMs / 1000
@@ -34,6 +35,12 @@ struct SearchResponse: Codable {
     let query: String
 }
 
+struct BPMFilterResponse: Codable {
+    let exactMatch: [Track]
+    let closeMatch: [Track]
+    let totalScanned: Int
+}
+
 struct PlaylistResponse: Codable {
     let success: Bool
     let playlist: PlaylistInfo
@@ -45,4 +52,15 @@ struct PlaylistInfo: Codable {
     let url: String
     let uri: String
     let trackCount: Int
+}
+
+struct SavedPlaylist: Identifiable, Codable, Equatable {
+    let id: String
+    let name: String
+    let runType: String
+    let pace: String
+    let bpmRange: String
+    let trackCount: Int
+    let spotifyURL: String
+    let createdAt: Date
 }

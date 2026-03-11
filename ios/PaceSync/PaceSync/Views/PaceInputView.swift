@@ -5,7 +5,7 @@ struct PaceInputView: View {
     
     @State private var paceMinutes: Int = 9
     @State private var paceSeconds: Int = 0
-    @State private var showingSongPicker = false
+    @State private var showingPlaylistBuilder = false
     
     private var pace: Pace {
         Pace(minutes: paceMinutes, seconds: paceSeconds)
@@ -21,18 +21,10 @@ struct PaceInputView: View {
             
             ScrollView {
                 VStack(spacing: 32) {
-                    // Run type header
                     runTypeHeader
-                    
-                    // Pace input
                     paceInputSection
-                    
-                    // BPM recommendation
                     bpmRecommendationSection
-                    
-                    // Build playlist button
-                    buildPlaylistButton
-                    
+                    generatePlaylistButton
                     Spacer(minLength: 40)
                 }
                 .padding(.horizontal, 20)
@@ -41,8 +33,8 @@ struct PaceInputView: View {
         }
         .navigationTitle("Set Your Pace")
         .navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(isPresented: $showingSongPicker) {
-            SongPickerView(
+        .navigationDestination(isPresented: $showingPlaylistBuilder) {
+            PlaylistBuilderView(
                 runType: runType,
                 pace: pace,
                 bpmRange: bpmRange
@@ -81,7 +73,6 @@ struct PaceInputView: View {
                 .foregroundColor(.white)
             
             HStack(spacing: 4) {
-                // Minutes picker
                 VStack(spacing: 4) {
                     Text("min")
                         .font(.caption)
@@ -105,7 +96,6 @@ struct PaceInputView: View {
                     .foregroundColor(.white)
                     .padding(.top, 16)
                 
-                // Seconds picker (increments of 5)
                 VStack(spacing: 4) {
                     Text("sec")
                         .font(.caption)
@@ -135,7 +125,6 @@ struct PaceInputView: View {
                     .fill(Color(white: 0.12))
             )
             
-            // Current pace display
             Text("Current: \(pace.formatted) per mile")
                 .font(.subheadline)
                 .foregroundColor(.green)
@@ -149,7 +138,6 @@ struct PaceInputView: View {
                 .foregroundColor(.white)
             
             VStack(spacing: 12) {
-                // BPM display
                 Text(bpmRange.formatted)
                     .font(.system(size: 52, weight: .bold, design: .rounded))
                     .foregroundStyle(
@@ -161,12 +149,10 @@ struct PaceInputView: View {
                     )
                     .animation(.easeInOut(duration: 0.2), value: bpmRange)
                 
-                // Pace display
                 Text("for \(pace.formattedWithUnit) pace")
                     .font(.subheadline)
                     .foregroundColor(.gray)
                 
-                // Description
                 Text(BPMCalculator.getRecommendationDescription(for: pace))
                     .font(.subheadline)
                     .foregroundColor(.gray)
@@ -186,14 +172,14 @@ struct PaceInputView: View {
         }
     }
     
-    private var buildPlaylistButton: some View {
+    private var generatePlaylistButton: some View {
         Button(action: {
-            showingSongPicker = true
+            showingPlaylistBuilder = true
         }) {
             HStack(spacing: 12) {
-                Image(systemName: "music.note.list")
+                Image(systemName: "wand.and.stars")
                     .font(.title3.bold())
-                Text("Build Playlist")
+                Text("Generate Playlist")
                     .font(.headline)
             }
             .frame(maxWidth: .infinity)
