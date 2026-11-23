@@ -12,6 +12,7 @@ struct Track: Identifiable, Codable, Equatable, Hashable {
     let previewUrl: String?
     let explicit: Bool?
     var bpm: Int?
+    var genres: [String]?
     
     var formattedDuration: String {
         let totalSeconds = durationMs / 1000

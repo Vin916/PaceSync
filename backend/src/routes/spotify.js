@@ -38,7 +38,7 @@ router.get('/search', requireAuth, async (req, res) => {
         }
 
         const data = await response.json();
-        const tracks = data.tracks.items.map(formatTrack);
+        const tracks = data.tracks.items.map(formatTrack).filter(Boolean);
 
         res.json({ tracks, total: data.tracks.total, query: q });
     } catch (error) {
@@ -120,20 +120,41 @@ router.get('/my-tracks-with-bpm', requireAuth, async (req, res) => {
             }
         }
 
+        const matchingTracks = [...exactMatch, ...closeMatch];
+        const artistIds = matchingTracks.flatMap(t => t.artistIds || []);
+        const genreByArtist = await fetchArtistGenres(artistIds, req.accessToken);
+
+        const attachGenres = (track) => {
+            const genres = new Set();
+            for (const id of track.artistIds || []) {
+                for (const genre of genreByArtist.get(id) || []) {
+                    genres.add(genre);
+                }
+            }
+            const { artistIds: _artistIds, ...rest } = track;
+            return { ...rest, genres: Array.from(genres) };
+        };
+
+        const exactWithGenres = exactMatch.map(attachGenres);
+        const closeWithGenres = closeMatch.map(attachGenres);
+
         // Sort: exact matches by how close to midpoint, close matches by distance
         const midpoint = (targetMin + targetMax) / 2;
-        exactMatch.sort((a, b) => Math.abs(a.bpm - midpoint) - Math.abs(b.bpm - midpoint));
-        closeMatch.sort((a, b) => Math.abs(a.bpm - midpoint) - Math.abs(b.bpm - midpoint));
+        exactWithGenres.sort((a, b) => Math.abs(a.bpm - midpoint) - Math.abs(b.bpm - midpoint));
+        closeWithGenres.sort((a, b) => Math.abs(a.bpm - midpoint) - Math.abs(b.bpm - midpoint));
 
-        console.log(`✅ BPM filter results: ${exactMatch.length} exact, ${closeMatch.length} close (±5)`);
+        console.log(`✅ BPM filter results: ${exactWithGenres.length} exact, ${closeWithGenres.length} close (±5)`);
 
         res.json({
-            exactMatch,
-            closeMatch,
+            exactMatch: exactWithGenres,
+            closeMatch: closeWithGenres,
             totalScanned: allTracks.length
         });
 
     } catch (error) {
+        if (error.status === 401) {
+            return res.status(401).json({ error: 'Token expired' });
+        }
         console.error('Error fetching tracks with BPM:', error);
         res.status(500).json({ error: 'Failed to fetch library tracks' });
     }
@@ -158,15 +179,7 @@ router.post('/create-playlist', requireAuth, async (req, res) => {
     }
 
     try {
-        const userResponse = await fetch(`${SPOTIFY_API_URL}/me`, {
-            headers: { 'Authorization': `Bearer ${req.accessToken}` }
-        });
-        if (!userResponse.ok) {
-            return res.status(userResponse.status).json({ error: 'Failed to get user info' });
-        }
-        const user = await userResponse.json();
-
-        const createResponse = await fetch(`${SPOTIFY_API_URL}/users/${user.id}/playlists`, {
+        const createResponse = await fetch(`${SPOTIFY_API_URL}/me/playlists`, {
             method: 'POST',
             headers: {
                 'Authorization': `Bearer ${req.accessToken}`,
@@ -189,7 +202,7 @@ router.post('/create-playlist', requireAuth, async (req, res) => {
 
         // Add tracks in chunks of 100
         for (const chunk of chunkArray(validUris, 100)) {
-            await fetch(`${SPOTIFY_API_URL}/playlists/${playlist.id}/tracks`, {
+            const addResponse = await fetch(`${SPOTIFY_API_URL}/playlists/${playlist.id}/items`, {
                 method: 'POST',
                 headers: {
                     'Authorization': `Bearer ${req.accessToken}`,
@@ -197,9 +210,14 @@ router.post('/create-playlist', requireAuth, async (req, res) => {
                 },
                 body: JSON.stringify({ uris: chunk })
             });
+            if (!addResponse.ok) {
+                const errorData = await addResponse.json().catch(() => ({}));
+                console.error('Add tracks error:', errorData);
+                return res.status(addResponse.status).json({ error: 'Playlist created but failed to add tracks' });
+            }
         }
 
-        console.log(`✅ Created playlist "${name}" with ${validUris.length} tracks for ${user.id}`);
+        console.log(`✅ Created playlist "${name}" with ${validUris.length} tracks`);
 
         res.json({
             success: true,
@@ -221,18 +239,52 @@ router.post('/create-playlist', requireAuth, async (req, res) => {
 // ==================== HELPER FUNCTIONS ====================
 
 function formatTrack(track) {
+    if (!track || !track.id || !track.uri) return null;
     return {
         id: track.id,
         uri: track.uri,
         name: track.name,
-        artists: track.artists.map(a => a.name).join(', '),
-        album: track.album.name,
-        albumArt: track.album.images[0]?.url || null,
-        albumArtSmall: track.album.images[2]?.url || track.album.images[0]?.url || null,
-        durationMs: track.duration_ms,
+        artists: Array.isArray(track.artists) ? track.artists.map(a => a.name).join(', ') : '',
+        artistIds: Array.isArray(track.artists) ? track.artists.map(a => a.id).filter(Boolean) : [],
+        album: track.album?.name || '',
+        albumArt: track.album?.images?.[0]?.url || null,
+        albumArtSmall: track.album?.images?.[2]?.url || track.album?.images?.[0]?.url || null,
+        durationMs: track.duration_ms || 0,
         previewUrl: track.preview_url,
         explicit: track.explicit
     };
+}
+
+async function fetchArtistGenres(artistIds, accessToken) {
+    const genreMap = new Map();
+    const uniqueIds = [...new Set((artistIds || []).filter(Boolean))];
+    if (uniqueIds.length === 0) {
+        return genreMap;
+    }
+
+    for (const batch of chunkArray(uniqueIds, 50)) {
+        const response = await fetch(`${SPOTIFY_API_URL}/artists?ids=${batch.join(',')}`, {
+            headers: { 'Authorization': `Bearer ${accessToken}` }
+        });
+
+        if (response.status === 401) {
+            throw tokenExpiredError();
+        }
+        if (!response.ok) {
+            console.error(`Error fetching artists: ${response.status}`);
+            continue;
+        }
+
+        const data = await response.json();
+        for (const artist of data.artists || []) {
+            if (artist?.id) {
+                genreMap.set(artist.id, artist.genres || []);
+            }
+        }
+    }
+
+    console.log(`  🎸 Got genres for ${genreMap.size}/${uniqueIds.length} artists`);
+    return genreMap;
 }
 
 async function fetchAllSavedTracks(accessToken) {
@@ -244,6 +296,9 @@ async function fetchAllSavedTracks(accessToken) {
             headers: { 'Authorization': `Bearer ${accessToken}` }
         });
 
+        if (response.status === 401) {
+            throw tokenExpiredError();
+        }
         if (!response.ok) {
             console.error(`Error fetching saved tracks: ${response.status}`);
             break;
@@ -251,9 +306,8 @@ async function fetchAllSavedTracks(accessToken) {
 
         const data = await response.json();
         for (const item of data.items) {
-            if (item.track) {
-                tracks.push(formatTrack(item.track));
-            }
+            const formatted = formatTrack(item.track || item.item);
+            if (formatted) tracks.push(formatted);
         }
 
         url = data.next;
@@ -277,6 +331,9 @@ async function fetchAllPlaylistTracks(accessToken) {
             headers: { 'Authorization': `Bearer ${accessToken}` }
         });
 
+        if (response.status === 401) {
+            throw tokenExpiredError();
+        }
         if (!response.ok) break;
 
         const data = await response.json();
@@ -290,7 +347,7 @@ async function fetchAllPlaylistTracks(accessToken) {
 
     // Get tracks from each playlist (limit per playlist for speed)
     for (const playlist of playlists) {
-        let trackUrl = `${SPOTIFY_API_URL}/playlists/${playlist.id}/tracks?limit=100&fields=items(track(id,uri,name,artists,album,duration_ms,preview_url,explicit)),next`;
+        let trackUrl = `${SPOTIFY_API_URL}/playlists/${playlist.id}/items?limit=100`;
 
         while (trackUrl) {
             const response = await fetch(trackUrl, {
@@ -300,10 +357,9 @@ async function fetchAllPlaylistTracks(accessToken) {
             if (!response.ok) break;
 
             const data = await response.json();
-            for (const item of data.items) {
-                if (item.track && item.track.id) {
-                    tracks.push(formatTrack(item.track));
-                }
+            for (const item of data.items || []) {
+                const formatted = formatTrack(item.item || item.track);
+                if (formatted) tracks.push(formatted);
             }
 
             trackUrl = data.next;
@@ -320,26 +376,71 @@ async function fetchAllPlaylistTracks(accessToken) {
 
 async function fetchAudioFeaturesInBatches(trackIds, accessToken) {
     const allFeatures = [];
-    const batches = chunkArray(trackIds, 100);
+    const batches = chunkArray(trackIds, 40);
+    let provider = 'spotify';
 
     for (const batch of batches) {
-        const ids = batch.join(',');
-        const response = await fetch(`${SPOTIFY_API_URL}/audio-features?ids=${ids}`, {
-            headers: { 'Authorization': `Bearer ${accessToken}` }
+        if (provider === 'spotify') {
+            const result = await fetchSpotifyAudioFeatures(batch, accessToken);
+            if (result.ok) {
+                allFeatures.push(...result.features);
+                continue;
+            }
+            console.log(`⚠️ Spotify audio-features unavailable (${result.status}), falling back to ReccoBeats`);
+            provider = 'reccobeats';
+        }
+
+        const reccoFeatures = await fetchReccoBeatsAudioFeatures(batch);
+        allFeatures.push(...reccoFeatures);
+    }
+
+    const withTempo = allFeatures.filter(f => f && f.tempo).length;
+    console.log(`  🎵 Got BPM for ${withTempo}/${trackIds.length} tracks via ${provider}`);
+    return allFeatures;
+}
+
+async function fetchSpotifyAudioFeatures(ids, accessToken) {
+    const response = await fetch(`${SPOTIFY_API_URL}/audio-features?ids=${ids.join(',')}`, {
+        headers: { 'Authorization': `Bearer ${accessToken}` }
+    });
+
+    if (!response.ok) {
+        return { ok: false, status: response.status };
+    }
+
+    const data = await response.json();
+    return { ok: true, features: data.audio_features || [] };
+}
+
+async function fetchReccoBeatsAudioFeatures(ids) {
+    try {
+        const response = await fetch(`https://api.reccobeats.com/v1/audio-features?ids=${ids.join(',')}`, {
+            headers: { 'Accept': 'application/json' }
         });
 
         if (!response.ok) {
-            console.error(`Audio features request failed: ${response.status}`);
-            continue;
+            console.error(`ReccoBeats request failed: ${response.status}`);
+            return [];
         }
 
         const data = await response.json();
-        if (data.audio_features) {
-            allFeatures.push(...data.audio_features);
-        }
+        return (data.content || [])
+            .map((item) => {
+                const spotifyId = (item.href || '').split('/').pop();
+                if (!spotifyId || !item.tempo) return null;
+                return { id: spotifyId, tempo: item.tempo };
+            })
+            .filter(Boolean);
+    } catch (error) {
+        console.error('ReccoBeats request error:', error.message);
+        return [];
     }
+}
 
-    return allFeatures;
+function tokenExpiredError() {
+    const err = new Error('Spotify token expired');
+    err.status = 401;
+    return err;
 }
 
 function chunkArray(array, size) {

@@ -18,6 +18,9 @@ struct PlaylistBuilderView: View {
     @State private var showingSuccess = false
     @State private var createdPlaylistURL: String?
     @State private var loadingMessage = "Scanning your library..."
+    @State private var selectedGenres: Set<String> = []
+    @State private var isGenreFilterExpanded = false
+    @State private var genreSearchText = ""
     
     private var playlistName: String {
         "\(pace.formatted)/mi \(runType.rawValue)"
@@ -35,7 +38,15 @@ struct PlaylistBuilderView: View {
                 } else if exactMatches.isEmpty && closeMatches.isEmpty {
                     emptyView
                 } else {
-                    songList
+                    if !availableGenres.isEmpty {
+                        genreFilterBar
+                    }
+                    
+                    if filteredExactMatches.isEmpty && filteredCloseMatches.isEmpty {
+                        filteredEmptyView
+                    } else {
+                        songList
+                    }
                 }
                 
                 if !addedTracks.isEmpty && !isLoading {
@@ -130,18 +141,280 @@ struct PlaylistBuilderView: View {
         }
     }
     
+    private var availableGenres: [(genre: String, count: Int)] {
+        var counts: [String: Int] = [:]
+        for track in exactMatches + closeMatches {
+            for genre in Set(track.genres ?? []) {
+                counts[genre, default: 0] += 1
+            }
+        }
+        return counts
+            .map { (genre: $0.key, count: $0.value) }
+            .sorted {
+                if $0.count == $1.count {
+                    return $0.genre < $1.genre
+                }
+                return $0.count > $1.count
+            }
+    }
+    
+    private var filteredGenres: [(genre: String, count: Int)] {
+        let query = genreSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return availableGenres }
+        return availableGenres.filter {
+            $0.genre.localizedCaseInsensitiveContains(query)
+        }
+    }
+    
+    private var filteredExactMatches: [Track] {
+        filterTracks(exactMatches)
+    }
+    
+    private var filteredCloseMatches: [Track] {
+        filterTracks(closeMatches)
+    }
+    
+    private func filterTracks(_ tracks: [Track]) -> [Track] {
+        guard !selectedGenres.isEmpty else { return tracks }
+        return tracks.filter { track in
+            !Set(track.genres ?? []).isDisjoint(with: selectedGenres)
+        }
+    }
+    
+    private var genreFilterBar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isGenreFilterExpanded.toggle()
+                        if !isGenreFilterExpanded {
+                            genreSearchText = ""
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "line.3.horizontal.decrease.circle")
+                            .font(.body)
+                        
+                        Text(genreFilterButtonTitle)
+                            .font(.subheadline.bold())
+                            .lineLimit(1)
+                        
+                        Spacer()
+                        
+                        Image(systemName: "chevron.down")
+                            .font(.caption.bold())
+                            .rotationEffect(.degrees(isGenreFilterExpanded ? 180 : 0))
+                    }
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .background(Color(white: 0.12))
+                    .cornerRadius(12)
+                }
+                .buttonStyle(.plain)
+                
+                if !selectedGenres.isEmpty {
+                    Button {
+                        selectedGenres.removeAll()
+                    } label: {
+                        Text("Clear")
+                            .font(.caption.bold())
+                            .foregroundColor(runType.color)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 12)
+                            .background(Color(white: 0.12))
+                            .cornerRadius(12)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 10)
+            .padding(.bottom, isGenreFilterExpanded ? 8 : 10)
+            
+            if isGenreFilterExpanded {
+                genreSearchDropdown
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 10)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+            
+            if !selectedGenres.isEmpty && !isGenreFilterExpanded {
+                selectedGenreChips
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 10)
+            }
+        }
+        .background(Color(white: 0.05))
+    }
+    
+    private var genreFilterButtonTitle: String {
+        if selectedGenres.isEmpty {
+            return "Filter genre"
+        }
+        if selectedGenres.count == 1, let genre = selectedGenres.first {
+            return genre.capitalized
+        }
+        return "\(selectedGenres.count) genres selected"
+    }
+    
+    private var genreSearchDropdown: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundColor(.gray)
+                
+                TextField("Search genres", text: $genreSearchText)
+                    .textInputAutocapitalization(.never)
+                    .disableAutocorrection(true)
+                    .foregroundColor(.white)
+                
+                if !genreSearchText.isEmpty {
+                    Button {
+                        genreSearchText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundColor(.gray)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(Color(white: 0.08))
+            
+            Divider().background(Color.gray.opacity(0.3))
+            
+            if filteredGenres.isEmpty {
+                Text(genreSearchText.isEmpty ? "No genres found" : "No genres match \"\(genreSearchText)\"")
+                    .font(.subheadline)
+                    .foregroundColor(.gray)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 24)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        genreDropdownRow(
+                            title: "All genres",
+                            subtitle: "\(exactMatches.count + closeMatches.count) songs",
+                            isSelected: selectedGenres.isEmpty
+                        ) {
+                            selectedGenres.removeAll()
+                        }
+                        
+                        ForEach(filteredGenres, id: \.genre) { item in
+                            genreDropdownRow(
+                                title: item.genre.capitalized,
+                                subtitle: "\(item.count) songs",
+                                isSelected: selectedGenres.contains(item.genre)
+                            ) {
+                                toggleGenre(item.genre)
+                            }
+                        }
+                    }
+                }
+                .frame(maxHeight: 260)
+            }
+        }
+        .background(Color(white: 0.1))
+        .cornerRadius(12)
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+        )
+    }
+    
+    private func genreDropdownRow(
+        title: String,
+        subtitle: String,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline.bold())
+                        .foregroundColor(.white)
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundColor(.gray)
+                }
+                
+                Spacer()
+                
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .foregroundColor(isSelected ? runType.color : .gray)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(isSelected ? runType.color.opacity(0.12) : Color.clear)
+        }
+        .buttonStyle(.plain)
+    }
+    
+    private var selectedGenreChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(selectedGenres.sorted(), id: \.self) { genre in
+                    Button {
+                        toggleGenre(genre)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(genre.capitalized)
+                                .font(.caption.bold())
+                            Image(systemName: "xmark")
+                                .font(.caption2.bold())
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(runType.color)
+                        .foregroundColor(.black)
+                        .cornerRadius(14)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+    
+    private func toggleGenre(_ genre: String) {
+        if selectedGenres.contains(genre) {
+            selectedGenres.remove(genre)
+        } else {
+            selectedGenres.insert(genre)
+        }
+    }
+    
+    private var filteredEmptyView: some View {
+        VStack(spacing: 16) {
+            Spacer()
+            Image(systemName: "line.3.horizontal.decrease.circle")
+                .font(.system(size: 48))
+                .foregroundColor(.gray)
+            Text("No songs in this genre")
+                .font(.headline)
+                .foregroundColor(.white)
+            Text("Try another genre or clear the filter\nto see every matching song")
+                .font(.subheadline)
+                .foregroundColor(.gray)
+                .multilineTextAlignment(.center)
+            Spacer()
+        }
+    }
+    
     private var songList: some View {
         ScrollView {
             LazyVStack(spacing: 0) {
-                // Exact matches section
-                if !exactMatches.isEmpty {
+                if !filteredExactMatches.isEmpty {
                     sectionHeader(
                         title: "Perfect Match",
                         subtitle: "\(bpmRange.formatted)",
-                        count: exactMatches.count
+                        count: filteredExactMatches.count
                     )
                     
-                    ForEach(exactMatches) { track in
+                    ForEach(filteredExactMatches) { track in
                         BPMTrackRow(
                             track: track,
                             isAdded: addedTracks.contains(track),
@@ -152,15 +425,14 @@ struct PlaylistBuilderView: View {
                     }
                 }
                 
-                // Close matches section
-                if !closeMatches.isEmpty {
+                if !filteredCloseMatches.isEmpty {
                     sectionHeader(
                         title: "Close Match",
                         subtitle: "±5 BPM",
-                        count: closeMatches.count
+                        count: filteredCloseMatches.count
                     )
                     
-                    ForEach(closeMatches) { track in
+                    ForEach(filteredCloseMatches) { track in
                         BPMTrackRow(
                             track: track,
                             isAdded: addedTracks.contains(track),
@@ -353,6 +625,13 @@ struct BPMTrackRow: View {
                     .font(.caption)
                     .foregroundColor(.gray)
                     .lineLimit(1)
+                
+                if let genres = track.genres, !genres.isEmpty {
+                    Text(genres.prefix(2).map { $0.capitalized }.joined(separator: " · "))
+                        .font(.caption2)
+                        .foregroundColor(.gray.opacity(0.75))
+                        .lineLimit(1)
+                }
             }
             
             Spacer()
