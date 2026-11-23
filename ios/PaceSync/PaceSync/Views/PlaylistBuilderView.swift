@@ -21,9 +21,14 @@ struct PlaylistBuilderView: View {
     @State private var selectedGenres: Set<String> = []
     @State private var isGenreFilterExpanded = false
     @State private var genreSearchText = ""
+    @FocusState private var isGenreSearchFocused: Bool
     
     private var playlistName: String {
         "\(pace.formatted)/mi \(runType.rawValue)"
+    }
+    
+    private var shouldShowGenreResults: Bool {
+        isGenreFilterExpanded || isGenreSearchFocused || !genreSearchText.isEmpty
     }
     
     var body: some View {
@@ -38,9 +43,7 @@ struct PlaylistBuilderView: View {
                 } else if exactMatches.isEmpty && closeMatches.isEmpty {
                     emptyView
                 } else {
-                    if !availableGenres.isEmpty {
-                        genreFilterBar
-                    }
+                    genreFilterBar
                     
                     if filteredExactMatches.isEmpty && filteredCloseMatches.isEmpty {
                         filteredEmptyView
@@ -182,112 +185,113 @@ struct PlaylistBuilderView: View {
     }
     
     private var genreFilterBar: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundColor(.gray)
+                    
+                    TextField("Search genres", text: $genreSearchText)
+                        .textInputAutocapitalization(.never)
+                        .disableAutocorrection(true)
+                        .foregroundColor(.white)
+                        .focused($isGenreSearchFocused)
+                        .submitLabel(.search)
+                        .onSubmit {
+                            selectTopSearchResultIfNeeded()
+                        }
+                        .onChange(of: isGenreSearchFocused) { _, focused in
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                if focused {
+                                    isGenreFilterExpanded = true
+                                }
+                            }
+                        }
+                        .onChange(of: genreSearchText) { _, newValue in
+                            if !newValue.isEmpty {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    isGenreFilterExpanded = true
+                                }
+                            }
+                        }
+                    
+                    if !genreSearchText.isEmpty {
+                        Button {
+                            genreSearchText = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundColor(.gray)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 11)
+                .background(Color(white: 0.12))
+                .cornerRadius(12)
+                
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) {
                         isGenreFilterExpanded.toggle()
-                        if !isGenreFilterExpanded {
+                        if isGenreFilterExpanded {
+                            isGenreSearchFocused = true
+                        } else {
+                            isGenreSearchFocused = false
                             genreSearchText = ""
                         }
                     }
                 } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "line.3.horizontal.decrease.circle")
-                            .font(.body)
-                        
-                        Text(genreFilterButtonTitle)
-                            .font(.subheadline.bold())
-                            .lineLimit(1)
-                        
-                        Spacer()
-                        
-                        Image(systemName: "chevron.down")
-                            .font(.caption.bold())
-                            .rotationEffect(.degrees(isGenreFilterExpanded ? 180 : 0))
-                    }
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .background(Color(white: 0.12))
-                    .cornerRadius(12)
+                    Image(systemName: "chevron.down")
+                        .font(.caption.bold())
+                        .foregroundColor(.white)
+                        .rotationEffect(.degrees(shouldShowGenreResults ? 180 : 0))
+                        .frame(width: 42, height: 42)
+                        .background(Color(white: 0.12))
+                        .cornerRadius(12)
                 }
                 .buttonStyle(.plain)
                 
                 if !selectedGenres.isEmpty {
                     Button {
                         selectedGenres.removeAll()
+                        genreSearchText = ""
                     } label: {
                         Text("Clear")
                             .font(.caption.bold())
                             .foregroundColor(runType.color)
                             .padding(.horizontal, 12)
-                            .padding(.vertical, 12)
+                            .frame(height: 42)
                             .background(Color(white: 0.12))
                             .cornerRadius(12)
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 10)
-            .padding(.bottom, isGenreFilterExpanded ? 8 : 10)
             
-            if isGenreFilterExpanded {
-                genreSearchDropdown
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 10)
+            if !selectedGenres.isEmpty {
+                selectedGenreChips
+            }
+            
+            if shouldShowGenreResults {
+                genreSearchResults
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
-            
-            if !selectedGenres.isEmpty && !isGenreFilterExpanded {
-                selectedGenreChips
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 10)
-            }
         }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
         .background(Color(white: 0.05))
     }
     
-    private var genreFilterButtonTitle: String {
-        if selectedGenres.isEmpty {
-            return "Filter genre"
-        }
-        if selectedGenres.count == 1, let genre = selectedGenres.first {
-            return genre.capitalized
-        }
-        return "\(selectedGenres.count) genres selected"
-    }
-    
-    private var genreSearchDropdown: some View {
+    private var genreSearchResults: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
+            if availableGenres.isEmpty {
+                Text("Genres unavailable for these songs right now")
+                    .font(.subheadline)
                     .foregroundColor(.gray)
-                
-                TextField("Search genres", text: $genreSearchText)
-                    .textInputAutocapitalization(.never)
-                    .disableAutocorrection(true)
-                    .foregroundColor(.white)
-                
-                if !genreSearchText.isEmpty {
-                    Button {
-                        genreSearchText = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundColor(.gray)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(Color(white: 0.08))
-            
-            Divider().background(Color.gray.opacity(0.3))
-            
-            if filteredGenres.isEmpty {
-                Text(genreSearchText.isEmpty ? "No genres found" : "No genres match \"\(genreSearchText)\"")
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 24)
+            } else if filteredGenres.isEmpty {
+                Text("No genres match \"\(genreSearchText)\"")
                     .font(.subheadline)
                     .foregroundColor(.gray)
                     .frame(maxWidth: .infinity)
@@ -295,12 +299,14 @@ struct PlaylistBuilderView: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        genreDropdownRow(
-                            title: "All genres",
-                            subtitle: "\(exactMatches.count + closeMatches.count) songs",
-                            isSelected: selectedGenres.isEmpty
-                        ) {
-                            selectedGenres.removeAll()
+                        if genreSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            genreDropdownRow(
+                                title: "All genres",
+                                subtitle: "\(exactMatches.count + closeMatches.count) songs",
+                                isSelected: selectedGenres.isEmpty
+                            ) {
+                                selectedGenres.removeAll()
+                            }
                         }
                         
                         ForEach(filteredGenres, id: \.genre) { item in
@@ -310,6 +316,11 @@ struct PlaylistBuilderView: View {
                                 isSelected: selectedGenres.contains(item.genre)
                             ) {
                                 toggleGenre(item.genre)
+                                genreSearchText = ""
+                                isGenreSearchFocused = false
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    isGenreFilterExpanded = false
+                                }
                             }
                         }
                     }
@@ -323,6 +334,17 @@ struct PlaylistBuilderView: View {
             RoundedRectangle(cornerRadius: 12)
                 .stroke(Color.white.opacity(0.08), lineWidth: 1)
         )
+    }
+    
+    private func selectTopSearchResultIfNeeded() {
+        let query = genreSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty, let top = filteredGenres.first else { return }
+        toggleGenre(top.genre)
+        genreSearchText = ""
+        isGenreSearchFocused = false
+        withAnimation(.easeInOut(duration: 0.2)) {
+            isGenreFilterExpanded = false
+        }
     }
     
     private func genreDropdownRow(

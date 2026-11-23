@@ -6,6 +6,8 @@ yarn-error.log*
 .env
 .env.local
 .env.*.local
+.tokens.json
+.genre-cache.json
 
 # macOS
 .DS_Store

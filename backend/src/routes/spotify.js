@@ -1,8 +1,32 @@
 const express = require('express');
+const fs = require('fs');
+const path = require('path');
 const fetch = require('node-fetch');
 const router = express.Router();
 
 const SPOTIFY_API_URL = 'https://api.spotify.com/v1';
+const SPOTIFY_TOKEN_URL = 'https://accounts.spotify.com/api/token';
+const GENRE_CACHE_FILE = path.join(__dirname, '../../.genre-cache.json');
+
+let cachedAppToken = null;
+let cachedAppTokenExpiresAt = 0;
+let genreCache = loadGenreCache();
+
+function loadGenreCache() {
+    try {
+        return JSON.parse(fs.readFileSync(GENRE_CACHE_FILE, 'utf8'));
+    } catch {
+        return {};
+    }
+}
+
+function saveGenreCache() {
+    try {
+        fs.writeFileSync(GENRE_CACHE_FILE, JSON.stringify(genreCache, null, 2));
+    } catch (error) {
+        console.error('Failed to save genre cache:', error.message);
+    }
+}
 
 const requireAuth = (req, res, next) => {
     const authHeader = req.headers.authorization;
@@ -121,18 +145,12 @@ router.get('/my-tracks-with-bpm', requireAuth, async (req, res) => {
         }
 
         const matchingTracks = [...exactMatch, ...closeMatch];
-        const artistIds = matchingTracks.flatMap(t => t.artistIds || []);
-        const genreByArtist = await fetchArtistGenres(artistIds, req.accessToken);
+        const genreLookup = await resolveTrackGenres(matchingTracks, req.accessToken);
 
         const attachGenres = (track) => {
-            const genres = new Set();
-            for (const id of track.artistIds || []) {
-                for (const genre of genreByArtist.get(id) || []) {
-                    genres.add(genre);
-                }
-            }
-            const { artistIds: _artistIds, ...rest } = track;
-            return { ...rest, genres: Array.from(genres) };
+            const genres = collectTrackGenres(track, genreLookup);
+            const { artistIds: _artistIds, artistNames: _artistNames, ...rest } = track;
+            return { ...rest, genres };
         };
 
         const exactWithGenres = exactMatch.map(attachGenres);
@@ -240,11 +258,15 @@ router.post('/create-playlist', requireAuth, async (req, res) => {
 
 function formatTrack(track) {
     if (!track || !track.id || !track.uri) return null;
+    const artistNames = Array.isArray(track.artists)
+        ? track.artists.map(a => a.name).filter(Boolean)
+        : [];
     return {
         id: track.id,
         uri: track.uri,
         name: track.name,
-        artists: Array.isArray(track.artists) ? track.artists.map(a => a.name).join(', ') : '',
+        artists: artistNames.join(', '),
+        artistNames,
         artistIds: Array.isArray(track.artists) ? track.artists.map(a => a.id).filter(Boolean) : [],
         album: track.album?.name || '',
         albumArt: track.album?.images?.[0]?.url || null,
@@ -255,6 +277,82 @@ function formatTrack(track) {
     };
 }
 
+function normalizeGenre(genre) {
+    return String(genre || '')
+        .trim()
+        .toLowerCase()
+        .replace(/\s*\/\s*/g, ' / ');
+}
+
+function collectTrackGenres(track, genreLookup) {
+    const genres = new Set();
+    if (genreLookup.type === 'id') {
+        for (const id of track.artistIds || []) {
+            for (const genre of genreLookup.map.get(id) || []) {
+                genres.add(genre);
+            }
+        }
+    } else {
+        for (const name of track.artistNames || []) {
+            for (const genre of genreLookup.map.get(name.trim().toLowerCase()) || []) {
+                genres.add(genre);
+            }
+        }
+    }
+    return Array.from(genres);
+}
+
+async function resolveTrackGenres(tracks, accessToken) {
+    const artistIds = tracks.flatMap(t => t.artistIds || []);
+    const byId = await fetchArtistGenres(artistIds, accessToken);
+    if (byId.size > 0) {
+        return { type: 'id', map: byId };
+    }
+
+    const artistNames = tracks.flatMap(t => t.artistNames || []);
+    const byName = await fetchGenresFromDeezer(artistNames);
+    return { type: 'name', map: byName };
+}
+
+async function getSpotifyAppToken() {
+    if (cachedAppToken && Date.now() < cachedAppTokenExpiresAt) {
+        return cachedAppToken;
+    }
+
+    const { SPOTIFY_CLIENT_ID, SPOTIFY_CLIENT_SECRET } = process.env;
+    if (!SPOTIFY_CLIENT_ID || !SPOTIFY_CLIENT_SECRET) {
+        return null;
+    }
+
+    const response = await fetch(SPOTIFY_TOKEN_URL, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'Authorization': 'Basic ' + Buffer.from(`${SPOTIFY_CLIENT_ID}:${SPOTIFY_CLIENT_SECRET}`).toString('base64')
+        },
+        body: new URLSearchParams({ grant_type: 'client_credentials' })
+    });
+
+    if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        console.error('Failed to get Spotify app token:', response.status, errorData);
+        return null;
+    }
+
+    const data = await response.json();
+    cachedAppToken = data.access_token;
+    // Refresh a minute early to avoid edge expiry
+    cachedAppTokenExpiresAt = Date.now() + ((data.expires_in || 3600) - 60) * 1000;
+    return cachedAppToken;
+}
+
+async function fetchArtistsBatch(batch, accessToken) {
+    const response = await fetch(`${SPOTIFY_API_URL}/artists?ids=${batch.join(',')}`, {
+        headers: { 'Authorization': `Bearer ${accessToken}` }
+    });
+    return response;
+}
+
 async function fetchArtistGenres(artistIds, accessToken) {
     const genreMap = new Map();
     const uniqueIds = [...new Set((artistIds || []).filter(Boolean))];
@@ -262,16 +360,33 @@ async function fetchArtistGenres(artistIds, accessToken) {
         return genreMap;
     }
 
-    for (const batch of chunkArray(uniqueIds, 50)) {
-        const response = await fetch(`${SPOTIFY_API_URL}/artists?ids=${batch.join(',')}`, {
-            headers: { 'Authorization': `Bearer ${accessToken}` }
-        });
+    let token = accessToken;
+    let usedAppToken = false;
+    let loggedRestriction = false;
 
-        if (response.status === 401) {
+    for (const batch of chunkArray(uniqueIds, 50)) {
+        let response = await fetchArtistsBatch(batch, token);
+
+        // User tokens are often blocked from /artists (403). Fall back to app credentials.
+        if ((response.status === 403 || response.status === 401) && !usedAppToken) {
+            if (!loggedRestriction) {
+                console.log(`⚠️ Spotify /artists unavailable (${response.status}) with user token, trying app token`);
+                loggedRestriction = true;
+            }
+            const appToken = await getSpotifyAppToken();
+            if (appToken) {
+                token = appToken;
+                usedAppToken = true;
+                response = await fetchArtistsBatch(batch, token);
+            }
+        }
+
+        if (response.status === 401 && !usedAppToken) {
             throw tokenExpiredError();
         }
         if (!response.ok) {
-            console.error(`Error fetching artists: ${response.status}`);
+            const errorData = await response.json().catch(() => ({}));
+            console.error(`Error fetching artists: ${response.status}`, errorData);
             continue;
         }
 
@@ -283,8 +398,83 @@ async function fetchArtistGenres(artistIds, accessToken) {
         }
     }
 
-    console.log(`  🎸 Got genres for ${genreMap.size}/${uniqueIds.length} artists`);
+    console.log(`  🎸 Got genres for ${genreMap.size}/${uniqueIds.length} artists${usedAppToken ? ' (app token)' : ''}`);
     return genreMap;
+}
+
+async function fetchGenresFromDeezer(artistNames) {
+    const genreMap = new Map();
+    const uniqueNames = [...new Set(
+        (artistNames || [])
+            .map(name => String(name || '').trim())
+            .filter(Boolean)
+    )];
+
+    if (uniqueNames.length === 0) {
+        return genreMap;
+    }
+
+    const pending = [];
+    for (const name of uniqueNames) {
+        const key = name.toLowerCase();
+        if (Array.isArray(genreCache[key])) {
+            if (genreCache[key].length > 0) {
+                genreMap.set(key, genreCache[key]);
+            }
+        } else {
+            pending.push(name);
+        }
+    }
+
+    console.log(`  🎸 Deezer genre lookup: ${genreMap.size} cached, ${pending.length} to fetch`);
+
+    for (const batch of chunkArray(pending, 6)) {
+        await Promise.all(batch.map(async (name) => {
+            const key = name.toLowerCase();
+            try {
+                const genres = await fetchDeezerGenresForArtist(name);
+                genreCache[key] = genres;
+                if (genres.length > 0) {
+                    genreMap.set(key, genres);
+                }
+            } catch (error) {
+                console.error(`Deezer genre error for "${name}":`, error.message);
+                genreCache[key] = [];
+            }
+        }));
+    }
+
+    saveGenreCache();
+    console.log(`  🎸 Got genres for ${genreMap.size}/${uniqueNames.length} artists (Deezer)`);
+    return genreMap;
+}
+
+async function fetchDeezerGenresForArtist(artistName) {
+    const searchResponse = await fetch(
+        `https://api.deezer.com/search/artist?q=${encodeURIComponent(artistName)}&limit=1`
+    );
+    if (!searchResponse.ok) return [];
+
+    const searchData = await searchResponse.json();
+    const artist = searchData.data?.[0];
+    if (!artist?.id) return [];
+
+    const topResponse = await fetch(`https://api.deezer.com/artist/${artist.id}/top?limit=1`);
+    if (!topResponse.ok) return [];
+
+    const topData = await topResponse.json();
+    const albumId = topData.data?.[0]?.album?.id;
+    if (!albumId) return [];
+
+    const albumResponse = await fetch(`https://api.deezer.com/album/${albumId}`);
+    if (!albumResponse.ok) return [];
+
+    const album = await albumResponse.json();
+    const genres = (album.genres?.data || [])
+        .map(g => normalizeGenre(g.name))
+        .filter(Boolean);
+
+    return [...new Set(genres)];
 }
 
 async function fetchAllSavedTracks(accessToken) {
