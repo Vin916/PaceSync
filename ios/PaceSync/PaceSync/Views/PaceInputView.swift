@@ -179,7 +179,7 @@ struct PaceInputView: View {
             HStack(spacing: 12) {
                 Image(systemName: "wand.and.stars")
                     .font(.title3.bold())
-                Text("Generate Playlist")
+                Text("Find Your Songs")
                     .font(.headline)
             }
             .frame(maxWidth: .infinity)

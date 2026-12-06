@@ -122,16 +122,25 @@ class AuthManager: NSObject, ObservableObject {
         if let accessToken = queryItems.first(where: { $0.name == "access_token" })?.value,
            let userId = queryItems.first(where: { $0.name == "user_id" })?.value {
             let displayName = queryItems.first(where: { $0.name == "display_name" })?.value
-            handleAuthSuccess(accessToken: accessToken, userId: userId, displayName: displayName)
+            let refreshToken = queryItems.first(where: { $0.name == "refresh_token" })?.value
+            handleAuthSuccess(
+                accessToken: accessToken,
+                userId: userId,
+                displayName: displayName,
+                refreshToken: refreshToken
+            )
         } else {
             errorMessage = "Missing authentication data"
         }
     }
     
-    func handleAuthSuccess(accessToken: String, userId: String, displayName: String?) {
+    func handleAuthSuccess(accessToken: String, userId: String, displayName: String?, refreshToken: String? = nil) {
         // Save to Keychain
         KeychainHelper.saveAccessToken(accessToken)
         KeychainHelper.saveUserId(userId)
+        if let refreshToken {
+            KeychainHelper.saveRefreshToken(refreshToken)
+        }
         if let displayName = displayName {
             KeychainHelper.saveDisplayName(displayName)
         }

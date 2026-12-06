@@ -6,6 +6,7 @@ enum KeychainHelper {
     
     private enum Keys {
         static let accessToken = "spotify_access_token"
+        static let refreshToken = "spotify_refresh_token"
         static let userId = "spotify_user_id"
         static let displayName = "spotify_display_name"
     }
@@ -18,6 +19,16 @@ enum KeychainHelper {
     
     static func getAccessToken() -> String? {
         return get(key: Keys.accessToken)
+    }
+    
+    // MARK: - Refresh Token
+    
+    static func saveRefreshToken(_ token: String) {
+        save(key: Keys.refreshToken, value: token)
+    }
+    
+    static func getRefreshToken() -> String? {
+        return get(key: Keys.refreshToken)
     }
     
     // MARK: - User ID
@@ -44,6 +55,7 @@ enum KeychainHelper {
     
     static func clearAll() {
         delete(key: Keys.accessToken)
+        delete(key: Keys.refreshToken)
         delete(key: Keys.userId)
         delete(key: Keys.displayName)
     }

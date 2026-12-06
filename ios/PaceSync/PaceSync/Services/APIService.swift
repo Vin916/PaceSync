@@ -10,10 +10,6 @@ actor APIService {
     // MARK: - Search Tracks
     
     func searchTracks(query: String, limit: Int = 20) async throws -> [Track] {
-        guard let accessToken = KeychainHelper.getAccessToken() else {
-            throw APIError.notAuthenticated
-        }
-        
         guard !query.trimmingCharacters(in: .whitespaces).isEmpty else {
             return []
         }
@@ -23,14 +19,7 @@ actor APIService {
             throw APIError.invalidURL
         }
         
-        var request = URLRequest(url: url)
-        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
-        
-        let (data, response) = try await URLSession.shared.data(for: request)
-        
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw APIError.invalidResponse
-        }
+        let (data, httpResponse) = try await authorizedData(for: URLRequest(url: url))
         
         switch httpResponse.statusCode {
         case 200:
@@ -46,23 +35,14 @@ actor APIService {
     // MARK: - Fetch User Library Tracks Filtered by BPM
     
     func fetchMyTracksWithBPM(minBpm: Int, maxBpm: Int) async throws -> BPMFilterResponse {
-        guard let accessToken = KeychainHelper.getAccessToken() else {
-            throw APIError.notAuthenticated
-        }
-        
         guard let url = URL(string: "\(baseURL)/spotify/my-tracks-with-bpm?minBpm=\(minBpm)&maxBpm=\(maxBpm)") else {
             throw APIError.invalidURL
         }
         
         var request = URLRequest(url: url)
-        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
-        request.timeoutInterval = 120 // This can take a while for large libraries
+        request.timeoutInterval = 120
         
-        let (data, response) = try await URLSession.shared.data(for: request)
-        
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw APIError.invalidResponse
-        }
+        let (data, httpResponse) = try await authorizedData(for: request)
         
         switch httpResponse.statusCode {
         case 200:
@@ -77,10 +57,6 @@ actor APIService {
     // MARK: - Create Playlist
     
     func createPlaylist(name: String, trackUris: [String], description: String? = nil) async throws -> PlaylistInfo {
-        guard let accessToken = KeychainHelper.getAccessToken() else {
-            throw APIError.notAuthenticated
-        }
-        
         guard !trackUris.isEmpty else {
             throw APIError.noTracksSelected
         }
@@ -91,7 +67,6 @@ actor APIService {
         
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         
         let body: [String: Any] = [
@@ -102,11 +77,7 @@ actor APIService {
         
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         
-        let (data, response) = try await URLSession.shared.data(for: request)
-        
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw APIError.invalidResponse
-        }
+        let (data, httpResponse) = try await authorizedData(for: request)
         
         switch httpResponse.statusCode {
         case 200, 201:
@@ -116,6 +87,64 @@ actor APIService {
             throw APIError.tokenExpired
         default:
             throw APIError.serverError(statusCode: httpResponse.statusCode)
+        }
+    }
+    
+    // MARK: - Authorized Requests
+    
+    private func authorizedData(for request: URLRequest, retryOnUnauthorized: Bool = true) async throws -> (Data, HTTPURLResponse) {
+        var request = request
+        guard let accessToken = KeychainHelper.getAccessToken() else {
+            throw APIError.notAuthenticated
+        }
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw APIError.invalidResponse
+        }
+        
+        if httpResponse.statusCode == 401, retryOnUnauthorized {
+            try await refreshAccessToken()
+            return try await authorizedData(for: request, retryOnUnauthorized: false)
+        }
+        
+        return (data, httpResponse)
+    }
+    
+    private func refreshAccessToken() async throws {
+        guard let refreshToken = KeychainHelper.getRefreshToken() else {
+            throw APIError.tokenExpired
+        }
+        
+        guard let url = URL(string: "\(baseURL)/auth/refresh") else {
+            throw APIError.invalidURL
+        }
+        
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        
+        var body: [String: String] = ["refreshToken": refreshToken]
+        if let userId = KeychainHelper.getUserId() {
+            body["userId"] = userId
+        }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
+            throw APIError.tokenExpired
+        }
+        
+        struct RefreshResponse: Codable {
+            let accessToken: String
+            let refreshToken: String?
+        }
+        
+        let decoded = try JSONDecoder().decode(RefreshResponse.self, from: data)
+        KeychainHelper.saveAccessToken(decoded.accessToken)
+        if let newRefreshToken = decoded.refreshToken {
+            KeychainHelper.saveRefreshToken(newRefreshToken)
         }
     }
 }

@@ -1,10 +1,26 @@
 const express = require('express');
+const fs = require('fs');
+const path = require('path');
 const fetch = require('node-fetch');
 const router = express.Router();
 
-// In-memory token store (in production, use a database)
+// Persist refresh tokens so backend restarts don't force a full re-login
+const TOKEN_FILE = path.join(__dirname, '../../.tokens.json');
+
+function loadTokenStore() {
+    try {
+        return new Map(Object.entries(JSON.parse(fs.readFileSync(TOKEN_FILE, 'utf8'))));
+    } catch {
+        return new Map();
+    }
+}
+
+function saveTokenStore() {
+    fs.writeFileSync(TOKEN_FILE, JSON.stringify(Object.fromEntries(tokenStore), null, 2));
+}
+
 // Key: Spotify user ID, Value: { accessToken, refreshToken, expiresAt }
-const tokenStore = new Map();
+const tokenStore = loadTokenStore();
 
 // Spotify OAuth configuration
 const SPOTIFY_AUTH_URL = 'https://accounts.spotify.com/authorize';
@@ -118,12 +134,16 @@ router.get('/spotify/callback', async (req, res) => {
             refreshToken: refresh_token,
             expiresAt: expiresAt
         });
+        saveTokenStore();
 
         console.log(`✅ User ${user.display_name} (${user.id}) authenticated successfully`);
 
         // Redirect to iOS app with access token
         // The iOS app will use this token for subsequent API calls
-        const appUrl = `${IOS_APP_SCHEME || 'pacesync'}://auth/callback?access_token=${encodeURIComponent(access_token)}&user_id=${encodeURIComponent(user.id)}&display_name=${encodeURIComponent(user.display_name || '')}`;
+        let appUrl = `${IOS_APP_SCHEME || 'pacesync'}://auth/callback?access_token=${encodeURIComponent(access_token)}&user_id=${encodeURIComponent(user.id)}&display_name=${encodeURIComponent(user.display_name || '')}`;
+        if (refresh_token) {
+            appUrl += `&refresh_token=${encodeURIComponent(refresh_token)}`;
+        }
         
         res.redirect(appUrl);
 
@@ -183,15 +203,13 @@ router.get('/me', async (req, res) => {
  * Body: { userId: string }
  */
 router.post('/refresh', async (req, res) => {
-    const { userId } = req.body;
+    const { userId, refreshToken: bodyRefreshToken } = req.body;
     const { SPOTIFY_CLIENT_ID, SPOTIFY_CLIENT_SECRET } = process.env;
 
-    if (!userId) {
-        return res.status(400).json({ error: 'userId is required' });
-    }
+    const storedTokens = userId ? tokenStore.get(userId) : null;
+    const refreshToken = bodyRefreshToken || storedTokens?.refreshToken;
 
-    const storedTokens = tokenStore.get(userId);
-    if (!storedTokens || !storedTokens.refreshToken) {
+    if (!refreshToken) {
         return res.status(401).json({ error: 'No refresh token found. Please re-authenticate.' });
     }
 
@@ -204,7 +222,7 @@ router.post('/refresh', async (req, res) => {
             },
             body: new URLSearchParams({
                 grant_type: 'refresh_token',
-                refresh_token: storedTokens.refreshToken
+                refresh_token: refreshToken
             })
         });
 
@@ -216,16 +234,20 @@ router.post('/refresh', async (req, res) => {
 
         const tokens = await response.json();
         const { access_token, refresh_token, expires_in } = tokens;
+        const nextRefreshToken = refresh_token || refreshToken;
 
-        // Update stored tokens
-        tokenStore.set(userId, {
-            accessToken: access_token,
-            refreshToken: refresh_token || storedTokens.refreshToken, // Spotify may not return new refresh token
-            expiresAt: Date.now() + (expires_in * 1000)
-        });
+        if (userId) {
+            tokenStore.set(userId, {
+                accessToken: access_token,
+                refreshToken: nextRefreshToken,
+                expiresAt: Date.now() + (expires_in * 1000)
+            });
+            saveTokenStore();
+        }
 
         res.json({
             accessToken: access_token,
+            refreshToken: nextRefreshToken,
             expiresIn: expires_in
         });
 
