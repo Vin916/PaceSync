@@ -10,6 +10,7 @@ struct PlaylistBuilderView: View {
     
     @State private var exactMatches: [Track] = []
     @State private var closeMatches: [Track] = []
+    @State private var topHitsMatches: [Track] = []
     @State private var totalScanned: Int = 0
     @State private var addedTracks: [Track] = []
     @State private var isLoading = true
@@ -40,12 +41,12 @@ struct PlaylistBuilderView: View {
                 
                 if isLoading {
                     loadingView
-                } else if exactMatches.isEmpty && closeMatches.isEmpty {
+                } else if exactMatches.isEmpty && closeMatches.isEmpty && topHitsMatches.isEmpty {
                     emptyView
                 } else {
                     genreFilterBar
                     
-                    if filteredExactMatches.isEmpty && filteredCloseMatches.isEmpty {
+                    if filteredExactMatches.isEmpty && filteredCloseMatches.isEmpty && filteredTopHitsMatches.isEmpty {
                         filteredEmptyView
                     } else {
                         songList
@@ -100,9 +101,16 @@ struct PlaylistBuilderView: View {
             Spacer()
             
             if !isLoading {
-                Text("\(totalScanned) songs scanned")
-                    .font(.caption2)
-                    .foregroundColor(.gray)
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text("\(totalScanned) songs scanned")
+                        .font(.caption2)
+                        .foregroundColor(.gray)
+                    if !topHitsMatches.isEmpty {
+                        Text("\(topHitsMatches.count) top hits")
+                            .font(.caption2.bold())
+                            .foregroundColor(Color(red: 0.12, green: 0.84, blue: 0.38))
+                    }
+                }
             }
         }
         .padding(.horizontal, 20)
@@ -146,7 +154,7 @@ struct PlaylistBuilderView: View {
     
     private var availableGenres: [(genre: String, count: Int)] {
         var counts: [String: Int] = [:]
-        for track in exactMatches + closeMatches {
+        for track in exactMatches + closeMatches + topHitsMatches {
             for genre in Set(track.genres ?? []) {
                 counts[genre, default: 0] += 1
             }
@@ -175,6 +183,10 @@ struct PlaylistBuilderView: View {
     
     private var filteredCloseMatches: [Track] {
         filterTracks(closeMatches)
+    }
+    
+    private var filteredTopHitsMatches: [Track] {
+        filterTracks(topHitsMatches)
     }
     
     private func filterTracks(_ tracks: [Track]) -> [Track] {
@@ -302,7 +314,7 @@ struct PlaylistBuilderView: View {
                         if genreSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             genreDropdownRow(
                                 title: "All genres",
-                                subtitle: "\(exactMatches.count + closeMatches.count) songs",
+                                subtitle: "\(exactMatches.count + closeMatches.count + topHitsMatches.count) songs",
                                 isSelected: selectedGenres.isEmpty
                             ) {
                                 selectedGenres.removeAll()
@@ -447,6 +459,35 @@ struct PlaylistBuilderView: View {
                     }
                 }
                 
+                sectionHeader(
+                    title: "Today's Top Hits",
+                    subtitle: filteredTopHitsMatches.isEmpty
+                        ? "Spotify · no cadence matches"
+                        : "Spotify · matching cadence",
+                    count: filteredTopHitsMatches.count
+                )
+                
+                if filteredTopHitsMatches.isEmpty {
+                    Text(selectedGenres.isEmpty
+                           ? "No Today's Top Hits songs match this pace right now."
+                           : "No Today's Top Hits songs in the selected genre.")
+                        .font(.subheadline)
+                        .foregroundColor(.gray)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 12)
+                } else {
+                    ForEach(filteredTopHitsMatches) { track in
+                        BPMTrackRow(
+                            track: track,
+                            isAdded: addedTracks.contains(track),
+                            accentColor: Color(red: 0.12, green: 0.84, blue: 0.38)
+                        ) {
+                            toggleTrack(track)
+                        }
+                    }
+                }
+                
                 if !filteredCloseMatches.isEmpty {
                     sectionHeader(
                         title: "Close Match",
@@ -545,8 +586,10 @@ struct PlaylistBuilderView: View {
             await MainActor.run {
                 self.exactMatches = response.exactMatch
                 self.closeMatches = response.closeMatch
+                self.topHitsMatches = response.topHitsMatch
                 self.totalScanned = response.totalScanned
                 self.isLoading = false
+                print("🎧 BPM results — exact: \(response.exactMatch.count), close: \(response.closeMatch.count), topHits: \(response.topHitsMatch.count)")
             }
         } catch {
             await MainActor.run {

@@ -39,7 +39,23 @@ struct SearchResponse: Codable {
 struct BPMFilterResponse: Codable {
     let exactMatch: [Track]
     let closeMatch: [Track]
+    let topHitsMatch: [Track]
     let totalScanned: Int
+    
+    init(exactMatch: [Track], closeMatch: [Track], topHitsMatch: [Track] = [], totalScanned: Int) {
+        self.exactMatch = exactMatch
+        self.closeMatch = closeMatch
+        self.topHitsMatch = topHitsMatch
+        self.totalScanned = totalScanned
+    }
+    
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        exactMatch = try container.decode([Track].self, forKey: .exactMatch)
+        closeMatch = try container.decode([Track].self, forKey: .closeMatch)
+        topHitsMatch = try container.decodeIfPresent([Track].self, forKey: .topHitsMatch) ?? []
+        totalScanned = try container.decode(Int.self, forKey: .totalScanned)
+    }
 }
 
 struct PlaylistResponse: Codable {

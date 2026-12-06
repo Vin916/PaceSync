@@ -7,6 +7,7 @@ const router = express.Router();
 const SPOTIFY_API_URL = 'https://api.spotify.com/v1';
 const SPOTIFY_TOKEN_URL = 'https://accounts.spotify.com/api/token';
 const GENRE_CACHE_FILE = path.join(__dirname, '../../.genre-cache.json');
+const TODAYS_TOP_HITS_PLAYLIST_ID = '37i9dQZF1DXcBWIGoYBM5M';
 
 let cachedAppToken = null;
 let cachedAppTokenExpiresAt = 0;
@@ -73,11 +74,12 @@ router.get('/search', requireAuth, async (req, res) => {
 
 /**
  * GET /spotify/my-tracks-with-bpm
- * Fetches ALL tracks from user's saved songs and playlists,
- * then gets BPM (tempo) for each via Audio Features API.
+ * Fetches tracks from the user's saved songs and playlists, plus Spotify's
+ * Today's Top Hits playlist, then filters by BPM (tempo).
  * Query params:
  *   - minBpm: minimum BPM filter
  *   - maxBpm: maximum BPM filter
+ * Response includes exactMatch, closeMatch (±5), and topHitsMatch.
  */
 router.get('/my-tracks-with-bpm', requireAuth, async (req, res) => {
     const { minBpm, maxBpm } = req.query;
@@ -90,15 +92,19 @@ router.get('/my-tracks-with-bpm', requireAuth, async (req, res) => {
     const targetMax = parseFloat(maxBpm);
 
     try {
-        console.log(`🎵 Fetching user library for BPM range ${targetMin}-${targetMax}...`);
+        console.log(`🎵 Fetching user library + Today's Top Hits for BPM range ${targetMin}-${targetMax}...`);
 
-        // Fetch saved tracks and playlist tracks in parallel
-        const [savedTracks, playlistTracks] = await Promise.all([
+        // Fetch saved tracks, user playlist tracks, and Today's Top Hits in parallel
+        const [savedTracks, playlistTracks, topHitsTracks] = await Promise.all([
             fetchAllSavedTracks(req.accessToken),
-            fetchAllPlaylistTracks(req.accessToken)
+            fetchAllPlaylistTracks(req.accessToken),
+            fetchTodaysTopHitsTracks(req.accessToken).catch((error) => {
+                console.error("Failed to fetch Today's Top Hits:", error.message);
+                return [];
+            })
         ]);
 
-        // Deduplicate by track ID
+        // Deduplicate library tracks by ID
         const trackMap = new Map();
         for (const t of [...savedTracks, ...playlistTracks]) {
             if (!trackMap.has(t.id)) {
@@ -107,29 +113,30 @@ router.get('/my-tracks-with-bpm', requireAuth, async (req, res) => {
         }
 
         const allTracks = Array.from(trackMap.values());
-        console.log(`📊 Found ${allTracks.length} unique tracks total`);
+        console.log(`📊 Found ${allTracks.length} unique library tracks, ${topHitsTracks.length} Top Hits tracks`);
 
-        if (allTracks.length === 0) {
-            return res.json({ exactMatch: [], closeMatch: [], totalScanned: 0 });
-        }
+        const expandedMin = targetMin - 5;
+        const expandedMax = targetMax + 5;
+        const midpoint = (targetMin + targetMax) / 2;
 
-        // Get audio features (BPM) in batches of 100
-        const trackIds = allTracks.map(t => t.id);
-        const audioFeatures = await fetchAudioFeaturesInBatches(trackIds, req.accessToken);
+        // Collect all IDs that need BPM (library + top hits)
+        const idsNeedingBpm = [...new Set([
+            ...allTracks.map(t => t.id),
+            ...topHitsTracks.map(t => t.id)
+        ])];
 
-        // Build a map of trackId -> tempo
         const tempoMap = new Map();
-        for (const f of audioFeatures) {
-            if (f && f.id && f.tempo) {
-                tempoMap.set(f.id, f.tempo);
+        if (idsNeedingBpm.length > 0) {
+            const audioFeatures = await fetchAudioFeaturesInBatches(idsNeedingBpm, req.accessToken);
+            for (const f of audioFeatures) {
+                if (f && f.id && f.tempo) {
+                    tempoMap.set(f.id, f.tempo);
+                }
             }
         }
 
-        // Attach BPM to tracks and filter
         const exactMatch = [];
         const closeMatch = [];
-        const expandedMin = targetMin - 5;
-        const expandedMax = targetMax + 5;
 
         for (const track of allTracks) {
             const bpm = tempoMap.get(track.id);
@@ -144,8 +151,25 @@ router.get('/my-tracks-with-bpm', requireAuth, async (req, res) => {
             }
         }
 
-        const matchingTracks = [...exactMatch, ...closeMatch];
-        const genreLookup = await resolveTrackGenres(matchingTracks, req.accessToken);
+        const libraryMatchIds = new Set([...exactMatch, ...closeMatch].map(t => t.id));
+        const topHitsMatch = [];
+
+        for (const track of topHitsTracks) {
+            if (libraryMatchIds.has(track.id)) continue;
+
+            const bpm = tempoMap.get(track.id);
+            if (!bpm) continue;
+
+            // Chart pop is often half (or double) a running cadence — treat those as matches too.
+            if (tempoMatchesCadence(bpm, expandedMin, expandedMax)) {
+                topHitsMatch.push({ ...track, bpm: Math.round(bpm) });
+            }
+        }
+
+        const matchingTracks = [...exactMatch, ...closeMatch, ...topHitsMatch];
+        const genreLookup = matchingTracks.length > 0
+            ? await resolveTrackGenres(matchingTracks, req.accessToken)
+            : { type: 'id', map: new Map() };
 
         const attachGenres = (track) => {
             const genres = collectTrackGenres(track, genreLookup);
@@ -155,17 +179,23 @@ router.get('/my-tracks-with-bpm', requireAuth, async (req, res) => {
 
         const exactWithGenres = exactMatch.map(attachGenres);
         const closeWithGenres = closeMatch.map(attachGenres);
+        const topHitsWithGenres = topHitsMatch.map(attachGenres);
 
-        // Sort: exact matches by how close to midpoint, close matches by distance
-        const midpoint = (targetMin + targetMax) / 2;
-        exactWithGenres.sort((a, b) => Math.abs(a.bpm - midpoint) - Math.abs(b.bpm - midpoint));
-        closeWithGenres.sort((a, b) => Math.abs(a.bpm - midpoint) - Math.abs(b.bpm - midpoint));
+        const byDistance = (a, b) => Math.abs(a.bpm - midpoint) - Math.abs(b.bpm - midpoint);
+        const byCadenceDistance = (a, b) =>
+            cadenceDistance(a.bpm, midpoint) - cadenceDistance(b.bpm, midpoint);
+        exactWithGenres.sort(byDistance);
+        closeWithGenres.sort(byDistance);
+        topHitsWithGenres.sort(byCadenceDistance);
 
-        console.log(`✅ BPM filter results: ${exactWithGenres.length} exact, ${closeWithGenres.length} close (±5)`);
+        console.log(
+            `✅ BPM filter results: ${exactWithGenres.length} exact, ${closeWithGenres.length} close (±5), ${topHitsWithGenres.length} top hits`
+        );
 
         res.json({
             exactMatch: exactWithGenres,
             closeMatch: closeWithGenres,
+            topHitsMatch: topHitsWithGenres,
             totalScanned: allTracks.length
         });
 
@@ -507,6 +537,149 @@ async function fetchAllSavedTracks(accessToken) {
 
     console.log(`  📚 Fetched ${tracks.length} saved tracks`);
     return tracks;
+}
+
+async function fetchTodaysTopHitsTracks(accessToken) {
+    // Spotify Web API returns 404/403 for many editorial playlists now.
+    // Try the API first, then fall back to the public embed page track list.
+    try {
+        const apiTracks = await fetchPlaylistTracksViaApi(TODAYS_TOP_HITS_PLAYLIST_ID, accessToken);
+        if (apiTracks.length > 0) {
+            console.log(`  🔥 Fetched ${apiTracks.length} Today's Top Hits tracks (API)`);
+            return apiTracks;
+        }
+    } catch (error) {
+        if (error.status === 401) throw error;
+        console.log(`  ⚠️ Top Hits API unavailable (${error.message}), using embed fallback`);
+    }
+
+    const embedTracks = await fetchPlaylistTracksViaEmbed(TODAYS_TOP_HITS_PLAYLIST_ID);
+    console.log(`  🔥 Fetched ${embedTracks.length} Today's Top Hits tracks (embed)`);
+    return embedTracks;
+}
+
+async function fetchPlaylistTracksViaApi(playlistId, accessToken) {
+    const tracks = [];
+    let trackUrl = `${SPOTIFY_API_URL}/playlists/${playlistId}/items?limit=100`;
+
+    while (trackUrl) {
+        const response = await fetch(trackUrl, {
+            headers: { 'Authorization': `Bearer ${accessToken}` }
+        });
+
+        if (response.status === 401) {
+            throw tokenExpiredError();
+        }
+        if (!response.ok) {
+            const errorData = await response.json().catch(() => ({}));
+            const err = new Error(errorData.error?.message || `status ${response.status}`);
+            err.status = response.status;
+            throw err;
+        }
+
+        const data = await response.json();
+        for (const item of data.items || []) {
+            const formatted = formatTrack(item.track);
+            if (formatted) tracks.push(formatted);
+        }
+
+        trackUrl = data.next;
+    }
+
+    return dedupeTracks(tracks);
+}
+
+async function fetchPlaylistTracksViaEmbed(playlistId) {
+    const response = await fetch(`https://open.spotify.com/embed/playlist/${playlistId}`, {
+        headers: {
+            'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36',
+            'Accept-Language': 'en'
+        }
+    });
+
+    if (!response.ok) {
+        throw new Error(`embed fetch failed (${response.status})`);
+    }
+
+    const html = await response.text();
+    const trackList = parseEmbedTrackList(html);
+    if (trackList.length === 0) {
+        throw new Error('embed trackList empty');
+    }
+
+    return dedupeTracks(trackList.map(formatEmbedTrack).filter(Boolean));
+}
+
+function parseEmbedTrackList(html) {
+    const marker = '"trackList":';
+    const idx = html.indexOf(marker);
+    if (idx === -1) return [];
+
+    const slice = html.slice(idx + marker.length);
+    let depth = 0;
+    let end = -1;
+    for (let i = 0; i < slice.length; i++) {
+        const ch = slice[i];
+        if (ch === '[') depth++;
+        else if (ch === ']') {
+            depth--;
+            if (depth === 0) {
+                end = i;
+                break;
+            }
+        }
+    }
+    if (end === -1) return [];
+
+    try {
+        return JSON.parse(slice.slice(0, end + 1));
+    } catch {
+        return [];
+    }
+}
+
+function formatEmbedTrack(item) {
+    const uri = item?.uri;
+    if (!uri || !uri.startsWith('spotify:track:')) return null;
+    const id = uri.slice('spotify:track:'.length);
+    const artist = item.subtitle || '';
+    return {
+        id,
+        uri,
+        name: item.title || '',
+        artists: artist,
+        artistNames: artist ? [artist] : [],
+        artistIds: [],
+        album: "Today's Top Hits",
+        albumArt: null,
+        albumArtSmall: null,
+        durationMs: item.duration || 0,
+        previewUrl: item.audioPreview?.url || null,
+        explicit: !!item.isExplicit
+    };
+}
+
+function dedupeTracks(tracks) {
+    const unique = new Map();
+    for (const track of tracks) {
+        if (track?.id && !unique.has(track.id)) {
+            unique.set(track.id, track);
+        }
+    }
+    return Array.from(unique.values());
+}
+
+/** Running cadence can lock to tempo, half-time, or double-time. */
+function tempoCandidates(bpm) {
+    return [bpm, bpm * 2, bpm / 2];
+}
+
+function tempoMatchesCadence(bpm, min, max) {
+    return tempoCandidates(bpm).some((tempo) => tempo >= min && tempo <= max);
+}
+
+function cadenceDistance(bpm, midpoint) {
+    return Math.min(...tempoCandidates(bpm).map((tempo) => Math.abs(tempo - midpoint)));
 }
 
 async function fetchAllPlaylistTracks(accessToken) {
